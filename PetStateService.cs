@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -83,6 +83,7 @@ sealed class PetStateService : IPetStateSource, IDisposable
     PetMouseObserver mouse;
     IntPtr target;
     DateTime fileTime, selectionFileTime;
+    string sqliteState;
     long selectionFileLength;
     bool selectionLoaded;
     int candidateCount;
@@ -254,7 +255,9 @@ sealed class PetStateService : IPetStateSource, IDisposable
     {
         if (String.Equals(name, "config.toml", StringComparison.OrdinalIgnoreCase))
             QueueMetadata(1);
-        else if (String.Equals(name, ".codex-global-state.json", StringComparison.OrdinalIgnoreCase))
+        else if (String.Equals(name, ".codex-global-state.json", StringComparison.OrdinalIgnoreCase) ||
+            String.Equals(name, ".codex-global-state.sqlite", StringComparison.OrdinalIgnoreCase) ||
+            String.Equals(name, ".codex-global-state.sqlite-wal", StringComparison.OrdinalIgnoreCase))
             QueueMetadata(2);
     }
 
@@ -425,21 +428,37 @@ sealed class PetStateService : IPetStateSource, IDisposable
         var path = Path.Combine(home, ".codex-global-state.json");
         try
         {
-            var file = new FileInfo(path);
-            if (!file.Exists)
-            {
-                stateError = "missing";
-                return;
-            }
-
-            var modified = file.LastWriteTimeUtc;
-            if (modified == fileTime && stateError == null)
-                return;
+            string database = Path.Combine(home, ".codex-global-state.sqlite");
+            string nextSqliteState = null;
             Dictionary<string, object> root;
-            StateReads++;
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            using (var reader = new StreamReader(stream))
-                root = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+            DateTime modified = default(DateTime);
+            if (File.Exists(database))
+            {
+                // Query on the bounded metadata cadence: WAL commits do not change
+                // the main file timestamp, and filesystem notifications can be lost.
+                nextSqliteState = PetSqliteState.Read(database);
+                if (nextSqliteState == sqliteState && stateError == null)
+                    return;
+                StateReads++;
+                root = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(nextSqliteState);
+            }
+            else
+            {
+                var file = new FileInfo(path);
+                if (!file.Exists)
+                {
+                    stateError = "missing";
+                    return;
+                }
+
+                modified = file.LastWriteTimeUtc;
+                if (modified == fileTime && stateError == null && sqliteState == null)
+                    return;
+                StateReads++;
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream))
+                    root = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+            }
             if (root == null)
                 throw new ArgumentException("Invalid pet state");
             var b = Find(root, "electron-avatar-overlay-bounds") as Dictionary<string, object>;
@@ -454,7 +473,16 @@ sealed class PetStateService : IPetStateSource, IDisposable
             }
 
             fileTime = modified;
+            sqliteState = nextSqliteState;
             stateError = null;
+        }
+        catch (DllNotFoundException e)
+        {
+            stateError = e.GetType().Name;
+        }
+        catch (EntryPointNotFoundException e)
+        {
+            stateError = e.GetType().Name;
         }
         catch (IOException e)
         {
@@ -756,13 +784,12 @@ sealed class PetStateService : IPetStateSource, IDisposable
             var pet = new Rectangle(anchor.X, anchor.Y, petSize, (int)Math.Ceiling(petSize * 208.0 / 192));
             if (!pet.Contains(pointer))
                 return;
-            var p = new Native.POINT
-            {
-                X = pointer.X,
-                Y = pointer.Y
-            };
-            if (Native.GetAncestor(Native.WindowFromPoint(p), 2) != target)
-                return;
+            // The mascot is drawn in a transparent layered Chromium window.
+            // WindowFromPoint can therefore report the page below it, an overlay,
+            // or a transient child instead of the Codex top-level window. The
+            // saved mascot bounds are the authoritative hit area for this passive
+            // observer; requiring an HWND match makes live following start only
+            // after Codex writes the final position.
             BeginObservedDrag(pointer);
         }
         else if (drag.Active)

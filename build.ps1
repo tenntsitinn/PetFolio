@@ -29,6 +29,7 @@ $sourceNames = @(
     'QuotaService.cs',
     'CodexQuotaSource.cs',
     'PetStateService.cs',
+    'PetSqliteState.cs',
     'PetDiagnostics.cs',
     'Native.cs',
     'PetTheme.cs',
