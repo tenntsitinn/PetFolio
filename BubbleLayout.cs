@@ -1,5 +1,5 @@
-﻿// Shared by the foreground, composition clip, shadow and pointer hit testing.
+// Shared by the foreground, composition clip, shadow and pointer hit testing.
 static class BubbleLayout
 {
-    internal const int Width = 208, Height = 104, Radius = 25;
+    internal const int Width = 208, Height = 104, Radius = 32;
 }

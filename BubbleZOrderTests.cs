@@ -69,6 +69,8 @@ static class BubbleZOrderTests
             Application.DoEvents();
             bubble.PreviewHover(new Point(560, 380));
             Check(bubble.DismissButton.Visible, "Exposed bubble shows the close button");
+            Check(Native.GetWindow(bubble.Handle, 3) == bubble.DismissButton.Handle,
+                "Close button sits directly above bubble content");
             popup.Show();
             Application.DoEvents();
             for (int cycle = 0; cycle < 6; cycle++)
@@ -101,6 +103,8 @@ static class BubbleZOrderTests
             bubble.PreviewHover(new Point(bubble.Left + 60, bubble.Top + 30));
             Check(bubble.Visible && bubble.BubbleRequested && bubble.DismissButton.Visible,
                 "Bubble interaction resumes when the popup closes without changing visibility preference");
+            Check(Native.GetWindow(bubble.Handle, 3) == bubble.DismissButton.Handle,
+                "Close button stays above content after material and visibility changes");
         }
     }
 }

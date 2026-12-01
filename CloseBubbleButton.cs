@@ -95,6 +95,20 @@ sealed class CloseBubbleButton : Form
             Native.SetWindowPos(Handle, IntPtr.Zero, position.X, position.Y, 0, 0, 0x0010 | 0x0001 | 0x0004);
         if (!Visible)
             Native.ShowPreservingOrder(this);
+        KeepAboveBubble();
+    }
+
+    void KeepAboveBubble()
+    {
+        if (Owner == null || !Owner.IsHandleCreated || !Visible)
+            return;
+        // Restore our place immediately above the content, not at the top of
+        // the desktop: unrelated menus must still be able to cover both.
+        IntPtr above = Native.GetWindow(Owner.Handle, 3); // GW_HWNDPREV
+        if (above == Handle)
+            return;
+        Native.SetWindowPos(Handle, above, 0, 0, 0, 0,
+            0x0010 | 0x0001 | 0x0002 | 0x0200); // no activation or owner reordering
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -163,12 +177,14 @@ sealed class CloseBubbleButton : Form
         Render();
     }
 
-    internal static Bitmap Frame(Color fill, Color text, bool native = false, bool dark = false)
+    internal static Bitmap Frame(Color fill, Color text, bool native = false, bool dark = false, float scale = 1f)
     {
-        var frame = new Bitmap(Diameter, Diameter, PixelFormat.Format32bppPArgb);
+        int pixels = (int)Math.Round(Diameter * scale);
+        var frame = new Bitmap(pixels, pixels, PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(frame))
         {
             g.Clear(Color.Transparent);
+            g.ScaleTransform(scale, scale);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var brush = new SolidBrush(fill))
                 g.FillEllipse(brush, 0, 0, Diameter, Diameter);
@@ -181,11 +197,12 @@ sealed class CloseBubbleButton : Form
             else
                 using (var outline = new Pen(PetTheme.Outline(fill), 1f))
                     g.DrawEllipse(outline, .5f, .5f, Diameter - 1, Diameter - 1);
-            using (var pen = new Pen(text, 1.5f))
+            // Compact, round-ended cross matching the native close affordance.
+            using (var pen = new Pen(text, 2f))
             {
                 pen.StartCap = pen.EndCap = LineCap.Round;
-                g.DrawLine(pen, 6.5f, 6.5f, 13.5f, 13.5f);
-                g.DrawLine(pen, 13.5f, 6.5f, 6.5f, 13.5f);
+                g.DrawLine(pen, 7f, 7f, 13f, 13f);
+                g.DrawLine(pen, 13f, 7f, 7f, 13f);
             }
         }
 
@@ -196,13 +213,11 @@ sealed class CloseBubbleButton : Form
     {
         if (!IsHandleCreated || IsDisposed)
             return;
-        using (var bitmap = Frame(colour, ink, nativeAppearance, dark))
+        using (var bitmap = Frame(colour, ink, nativeAppearance, dark, scale))
         {
             var screen = Native.GetDC(IntPtr.Zero);
             var dc = Native.CreateCompatibleDC(screen);
-            IntPtr h;
-            using (var scaled = new Bitmap(bitmap, Size))
-                h = scaled.GetHbitmap(Color.FromArgb(0));
+            IntPtr h = bitmap.GetHbitmap(Color.FromArgb(0));
             var previous = Native.SelectObject(dc, h);
             try
             {
@@ -214,8 +229,8 @@ sealed class CloseBubbleButton : Form
                 var origin = new Native.POINT();
                 var size = new Native.SIZE
                 {
-                    Width = Diameter,
-                    Height = Diameter
+                    Width = bitmap.Width,
+                    Height = bitmap.Height
                 };
                 var blend = new Native.BLEND
                 {

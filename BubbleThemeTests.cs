@@ -88,6 +88,20 @@ static class BubbleThemeTests
 
     static void Run()
     {
+        foreach (int scale in new[] { 1, 2 })
+            using (var edge = BubbleAppearance.EdgeFrame(BubbleLayout.Width * scale, BubbleLayout.Height * scale,
+                BubbleLayout.Width, BubbleLayout.Height, BubbleLayout.Radius, true))
+            {
+                Check(edge.GetPixel(edge.Width / 2, edge.Height / 2).A == 0,
+                    "Native edge does not tint the panel centre at " + scale + "x");
+                Check(edge.GetPixel(edge.Width / 2, 0).A > 0,
+                    "Native edge covers the top boundary at " + scale + "x");
+                for (int y = 0; y < edge.Height; y++)
+                    for (int x = 0; x < edge.Width / 2; x++)
+                        Check(edge.GetPixel(x, y) == edge.GetPixel(edge.Width - x - 1, y),
+                            "Native rounded edge remains horizontally symmetric at " + scale + "x");
+            }
+
         string home = Path.Combine(Path.GetTempPath(), "PetFolio-theme-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(home);
         string config = Path.Combine(home, "config.toml");

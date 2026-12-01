@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using Microsoft.Win32;
 
-// Codex 26.1007 activity material: #ffffffe6 / #202020e6,
+// Codex 26.1120 activity material: #ffffffe6 / #202020e6,
 // border token at 60%, with white inset highlights. Layout stays in BubbleLayout.
 static class BubbleAppearance
 {
@@ -54,38 +54,92 @@ static class BubbleAppearance
         return Color.FromArgb(dark ? 23 : 16, dark ? Color.White : Color.Black);
     }
 
+    // Cache by physical size and theme. Moving a bubble reuses its edge pixels.
+    static readonly System.Collections.Generic.Dictionary<string, Bitmap> edges =
+        new System.Collections.Generic.Dictionary<string, Bitmap>();
+
     internal static void DrawEdge(Graphics g, GraphicsPath shape, RectangleF bounds, bool dark)
     {
-        // Reproduce the shallow CSS inset highlights inside the rounded clip.
-        var state = g.Save();
-        g.SetClip(shape, CombineMode.Intersect);
-        using (var gradient = new LinearGradientBrush(bounds, Color.White, Color.White, LinearGradientMode.Vertical))
+        float scale;
+        using (var transform = g.Transform)
+            scale = transform.Elements[0];
+        int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
+        float radius = Math.Min(BubbleLayout.Radius, Math.Min(bounds.Width, bounds.Height) / 2);
+        string key = width + ":" + height + ":" + dark + ":" + bounds.Width + ":" + bounds.Height;
+        Bitmap edge;
+        if (!edges.TryGetValue(key, out edge))
         {
-            gradient.InterpolationColors = new ColorBlend
+            // A bounded cache also handles repeated monitor/DPI changes.
+            if (edges.Count >= 16)
             {
-                Positions = new float[]
-                {
-                    0,
-                    .12f,
-                    .5f,
-                    .88f,
-                    1
-                },
-                Colors = new[]
-                {
-                    Color.FromArgb(dark ? 51 : 153, Color.White),
-                    Color.Transparent,
-                    Color.Transparent,
-                    Color.Transparent,
-                    Color.FromArgb(dark ? 20 : 51, Color.White)
-                }
-            };
-            using (var highlight = new Pen(gradient, 2))
-                g.DrawPath(highlight, shape);
+                foreach (var old in edges.Values) old.Dispose();
+                edges.Clear();
+            }
+            edge = EdgeFrame(width, height, bounds.Width, bounds.Height, radius, dark);
+            edges.Add(key, edge);
         }
-
+        var state = g.Save();
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.DrawImage(edge, bounds, new RectangleF(0, 0, width, height), GraphicsUnit.Pixel);
         g.Restore(state);
-        using (var border = new Pen(Border(dark), 1))
-            g.DrawPath(border, shape);
+    }
+
+    internal static Bitmap EdgeFrame(int width, int height, float logicalWidth, float logicalHeight, float radius, bool dark)
+    {
+        var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        var pixels = new byte[width * height * 4];
+        // Integrate coverage within each physical pixel, rather than clipping a
+        // thick GDI pen against a second, independently rasterized outline.
+        const int samples = 4;
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                double alpha = 0, rgb = 0;
+                for (int sy = 0; sy < samples; sy++)
+                    for (int sx = 0; sx < samples; sx++)
+                    {
+                        double px = (x + (sx + .5) / samples) * logicalWidth / width;
+                        double py = (y + (sy + .5) / samples) * logicalHeight / height;
+                        double d = Distance(px, py, logicalWidth, logicalHeight, radius);
+                        if (d > 0) continue;
+                        // CSS inset 0 1px 1px and inset 0 -1px 2px.
+                        // Gaussian half-plane coverage of each shifted inner edge.
+                        double top = GaussianCoverage(Distance(px, py - 1, logicalWidth, logicalHeight, radius) / .5) * (dark ? .2 : .6);
+                        double bottom = GaussianCoverage(Distance(px, py + 1, logicalWidth, logicalHeight, radius)) * (dark ? 20.0 / 255 : .2);
+                        double highlight = top + bottom * (1 - top);
+                        double border = d >= -1 ? Border(dark).A / 255.0 : 0;
+                        double a = border + highlight * (1 - border);
+                        double c = (dark ? border : 0) + highlight * (1 - border);
+                        alpha += a;
+                        rgb += c;
+                    }
+                int offset = (y * width + x) * 4;
+                pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = (byte)Math.Round(rgb * 255 / (samples * samples));
+                pixels[offset + 3] = (byte)Math.Round(alpha * 255 / (samples * samples));
+            }
+        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), System.Drawing.Imaging.ImageLockMode.WriteOnly,
+            System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        try { System.Runtime.InteropServices.Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
+        finally { bitmap.UnlockBits(data); }
+        return bitmap;
+    }
+
+    static double Distance(double x, double y, double width, double height, double radius)
+    {
+        double dx = Math.Abs(x - width / 2) - (width / 2 - radius);
+        double dy = Math.Abs(y - height / 2) - (height / 2 - radius);
+        return Math.Sqrt(Math.Max(0, dx) * Math.Max(0, dx) + Math.Max(0, dy) * Math.Max(0, dy)) + Math.Min(Math.Max(dx, dy), 0) - radius;
+    }
+
+    static double GaussianCoverage(double distance)
+    {
+        // Normal CDF approximation; sufficiently accurate below an 8-bit alpha step.
+        double x = Math.Abs(distance);
+        double t = 1 / (1 + .2316419 * x);
+        double tail = .3989422804 * Math.Exp(-x * x / 2) * t *
+            (.319381530 + t * (-.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+        return distance >= 0 ? 1 - tail : tail;
     }
 }
