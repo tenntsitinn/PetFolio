@@ -49,7 +49,9 @@ PetFolio 讓桌面寵物成為工作時有用的小夥伴。**Quota remaining** 
 
 額度來源是 **CLI 登入帳號**。目前不會檢查它是否與 Codex 桌面端帳號一致，使用多帳號時請自行確認。
 
-目前 1.7.1 為測試版：氣泡外圈採用與原生 Bubble 一致的 32 DIP 圓角、獨立描邊與上下內高光；複製模式與混合 DPI 多屏仍待更多實機驗收。詳見 [多屏開發記錄](docs/MULTI_SCREEN.md) 與 [顯示模式路由](docs/DISPLAY_MODES.md)。外觀圖為早期示意，當前滑塊與選單以程式為準。
+懸停在額度欄的標籤、百分比或進度條上，即可查看重置倒數。提示配色會隨 Default 主題或 Pet colour 的顏色與不透明度調整。
+
+目前 1.8.0 為測試版：氣泡外圈採用與原生 Bubble 一致的 32 DIP 圓角、獨立描邊與上下內高光；複製模式與混合 DPI 多屏仍待更多實機驗收。詳見 [多屏開發記錄](docs/MULTI_SCREEN.md) 與 [顯示模式路由](docs/DISPLAY_MODES.md)。外觀圖為早期示意，當前滑塊與選單以程式為準。
 
 新版 Codex 的寵物狀態優先從 `.codex-global-state.sqlite` 唯讀取得（包含 WAL 更新）；沒有資料庫時沿用舊 JSON。資料庫暫時無法讀取時不回退至過期 JSON。
 

@@ -112,6 +112,11 @@ class QuotaLabel : Form
     readonly System.Windows.Forms.Timer interactionTimer = new System.Windows.Forms.Timer();
     SystemMetrics systemMetrics = new SystemMetrics();
     double? quotaPercent1, quotaPercent2;
+    long? resetAt1, resetAt2;
+    QuotaResetTip resetTip;
+    int resetHover;
+    Color petTipSurface, petTipBorder;
+    long resetHoverStarted;
     BubbleContentState content;
     internal bool SystemMode
     {
@@ -210,12 +215,16 @@ class QuotaLabel : Form
             if (closing || !Visible || trayMenuOpen)
                 return;
             if (placement.Active || snap.Active)
+            {
+                HideResetTip();
                 Follow();
+            }
             else
             {
                 var pointer = ReadHoverPointer();
                 if (pointer.HasValue)
                     UpdateDismissButton(Location, pointer.Value);
+                UpdateResetTip(pointer);
             }
 
             UpdateInteractionTimer();
@@ -274,6 +283,7 @@ class QuotaLabel : Form
             showBubble.Dispose();
             modeMenu.Dispose();
             refreshTip.Dispose();
+            if (resetTip != null) resetTip.Dispose();
             RefreshRequested = null;
             ModeRequested = null;
             SettingsChanged = null;
@@ -326,6 +336,8 @@ class QuotaLabel : Form
         if (state.Snapshot != null)
         {
             line1 = WindowText(state.Snapshot.Primary, "Primary");
+            resetAt1 = state.Snapshot.Primary == null ? null : state.Snapshot.Primary.ResetsAt;
+            resetAt2 = state.Snapshot.Secondary == null ? null : state.Snapshot.Secondary.ResetsAt;
             line2 = WindowText(state.Snapshot.Secondary, "Secondary");
             value1 = WindowValue(state.Snapshot.Primary);
             value2 = WindowValue(state.Snapshot.Secondary);
@@ -340,6 +352,8 @@ class QuotaLabel : Form
             status = "Quota unavailable";
             value1 = value2 = "";
             quotaPercent1 = quotaPercent2 = null;
+            resetAt1 = resetAt2 = null;
+            HideResetTip();
         }
 
         if (state.IsRefreshing)
@@ -425,6 +439,7 @@ class QuotaLabel : Form
         trayMenuOpen = open;
         if (open)
         {
+            HideResetTip();
             interactionTimer.Stop();
             clickTimer.Stop();
             placement.Cancel();
@@ -452,6 +467,53 @@ class QuotaLabel : Form
         bool hover = !trayMenuOpen && Visible && bubbleRequested && (dismissButton.Capture ||
             (exposed && CloseBubbleButton.Hovered(pointer, new Rectangle(position, Size), dismissButton.Visible)));
         dismissButton.Follow(position, hover);
+    }
+
+    void HideResetTip()
+    {
+        resetHover = 0;
+        if (resetTip != null) resetTip.Hide();
+        refreshTip.Active = true;
+    }
+
+    void UpdateResetTip(Point? pointer)
+    {
+        if (!pointer.HasValue || closing || !Visible || trayMenuOpen || SystemMode || !QuotaEnabled || placement.Active || snap.Active ||
+            Native.WindowFromPoint(new Native.POINT { X = pointer.Value.X, Y = pointer.Value.Y }) != Handle)
+        {
+            HideResetTip();
+            return;
+        }
+        Point client = PointToClient(pointer.Value);
+        float scale = (float)displayScale;
+        int hit = QuotaResetTip.Hit(new PointF(client.X / scale, client.Y / scale), quotaPercent1.HasValue, quotaPercent2.HasValue);
+        if (hit == 0) { HideResetTip(); return; }
+        refreshTip.Active = false;
+        if (resetHover != hit)
+        {
+            if (resetTip != null) resetTip.Hide();
+            resetHover = hit;
+            resetHoverStarted = watch.ElapsedMilliseconds;
+        }
+        if (watch.ElapsedMilliseconds - resetHoverStarted < 400) return;
+        if (resetTip == null) resetTip = new QuotaResetTip();
+        bool single = quotaPercent1.HasValue != quotaPercent2.HasValue;
+        var anchor = new Rectangle(Left + (int)((hit == 1 || single ? 20 : 114) * scale), Top + (int)((single ? 44 : 32) * scale), (int)(30 * scale), (int)(14 * scale));
+        if (!DefaultAppearance && !resetTip.Visible)
+        {
+            double opacity = panelColor.A / 255.0;
+            Color desktop = (opacity < 1 ? BubbleBackdrop.Capture(Bounds, panelColor, true) : null)
+                ?? desktopBackground ?? (codexDark ? Color.Black : Color.White);
+            Color visibleSurface = PetTheme.Mix(desktop, panelColor, opacity);
+            double brightness = (PetTheme.Luminance(visibleSurface) - 0.05) / 0.50;
+            Color neutral = PetTheme.Mix(QuotaResetTip.DarkSurface, QuotaResetTip.LightSurface, brightness);
+            petTipSurface = PetTheme.Mix(neutral, panelColor, 0.15 * opacity);
+            petTipBorder = PetTheme.Mix(petTipSurface, Color.White, 0.07);
+        }
+        Color surface = codexDark ? QuotaResetTip.DarkSurface : QuotaResetTip.LightSurface;
+        Color border = codexDark ? Color.FromArgb(61, 61, 61) : Color.FromArgb(38, 40, 42);
+        resetTip.Present(this, QuotaResetTip.Caption(hit == 1 ? line1 : line2, hit == 1 ? resetAt1 : resetAt2, DateTime.UtcNow), anchor, scale,
+            DefaultAppearance ? surface : petTipSurface, DefaultAppearance ? border : petTipBorder);
     }
 
     internal void SetBubbleVisible(bool requested)
@@ -490,7 +552,10 @@ class QuotaLabel : Form
     {
         base.OnVisibleChanged(e);
         if (!Visible)
+        {
             clickTimer.Stop();
+            HideResetTip();
+        }
         UpdateInteractionTimer();
         var handler = SamplingVisibilityChanged;
         if (handler != null)
@@ -600,6 +665,7 @@ class QuotaLabel : Form
             return;
         clickTimer.Stop();
         content = state;
+        HideResetTip();
         UpdateModeLabels();
         Follow();
         RenderFrame();
@@ -717,6 +783,7 @@ class QuotaLabel : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        HideResetTip();
         if (e.Button != MouseButtons.Left || closing || trayMenuOpen || !Visible || !bubbleRequested || !anchorKnown || !petOpen || target == IntPtr.Zero)
             return;
         if (e.Clicks >= 2 && clickTimer.Enabled && QuotaEnabled && SystemEnabled)
@@ -741,6 +808,7 @@ class QuotaLabel : Form
     {
         base.OnMouseMove(e);
         var hover = ReadHoverPointer();
+        UpdateResetTip(hover);
         if (hover.HasValue)
             UpdateDismissButton(Location, hover.Value);
         if (!placement.Active)
@@ -748,6 +816,14 @@ class QuotaLabel : Form
         placement.Move(PointToScreen(e.Location));
         if (placement.HasMoved)
             clickTimer.Stop();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        // Layered/owned windows can generate leave notifications without the
+        // pointer leaving the label. Use the same screen hit test as the timer.
+        UpdateResetTip(ReadHoverPointer());
     }
 
     protected override void OnMouseUp(MouseEventArgs e)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
 
@@ -6,7 +6,9 @@ using System.Runtime.InteropServices;
 // rather than glyphs, and undo the tint to estimate the blurred desktop beneath.
 static class BubbleBackdrop
 {
-    internal static Color? Capture(Rectangle bounds, Color tint)
+    internal static Color? Capture(Rectangle bounds, Color tint) { return Capture(bounds, tint, false); }
+
+    internal static Color? Capture(Rectangle bounds, Color tint, bool average)
     {
         try
         {
@@ -39,7 +41,7 @@ static class BubbleBackdrop
                     }
                 }
 
-                return Read(image, tint);
+                return Read(image, tint, average);
             }
         }
         catch (System.ComponentModel.Win32Exception)
@@ -56,13 +58,14 @@ static class BubbleBackdrop
         }
     }
 
-    internal static Color? Read(Bitmap image, Color tint)
+    internal static Color? Read(Bitmap image, Color tint, bool average = false)
     {
         // Fully opaque glass provides no information about the desktop below it.
         if (image.Width < 190 || image.Height < 96 || tint.A == 255)
             return null;
         Color brightest = Color.Black;
         double maximum = -1;
+        int red = 0, green = 0, blue = 0, samples = 0;
         foreach (int x in new[]
         {
             16,
@@ -87,6 +90,14 @@ static class BubbleBackdrop
 
                 var surface = Color.FromArgb(r / 9, g / 9, b / 9);
                 var desktop = Color.FromArgb(Untint(surface.R, tint.R, tint.A), Untint(surface.G, tint.G, tint.A), Untint(surface.B, tint.B, tint.A));
+                if (average)
+                {
+                    red += desktop.R;
+                    green += desktop.G;
+                    blue += desktop.B;
+                    samples++;
+                    continue;
+                }
                 double luminance = PetTheme.Luminance(desktop);
                 // Bright areas are the worst case for light ink; preserve protection
                 // when the desktop contains both light and dark regions.
@@ -97,7 +108,7 @@ static class BubbleBackdrop
                 }
             }
 
-        return brightest;
+        return average ? Color.FromArgb(red / samples, green / samples, blue / samples) : brightest;
     }
 
     static int Untint(byte observed, byte tint, byte alpha)

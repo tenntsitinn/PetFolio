@@ -19,6 +19,7 @@ $sourceNames = @(
     'ICompanionFeature.cs',
     'QuotaFeature.cs',
     'QuotaLabel.cs',
+    'QuotaResetTip.cs',
     'BubbleSettingsStore.cs',
     'BubbleContentState.cs',
     'SystemMetricsService.cs',
